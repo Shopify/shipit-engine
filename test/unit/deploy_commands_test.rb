@@ -116,6 +116,37 @@ module Shipit
       assert_equal 'aS3cr3Tt0kEn', command.env["GITHUB_TOKEN"]
     end
 
+    test "#env has no git configuration when the app has no token provider" do
+      command = @commands.fetch_commit(@deploy.until_commit)
+      assert_nil command.env["GIT_CONFIG_COUNT"]
+    end
+
+    test "#env sends a provider's token to git as a bearer header for the app's host only" do
+      github = Shipit.github(organization: 'shopify')
+      github.stubs(token_provider: -> {}, token: 'b3aReR')
+
+      command = @commands.fetch_commit(@deploy.until_commit)
+
+      assert_equal '1', command.env["GIT_CONFIG_COUNT"]
+      assert_equal 'http.https://github.com/.extraHeader', command.env["GIT_CONFIG_KEY_0"]
+      assert_equal 'Authorization: Bearer b3aReR', command.env["GIT_CONFIG_VALUE_0"]
+      assert_equal 'b3aReR', command.env["GITHUB_TOKEN"]
+    end
+
+    test "#env adds the bearer header after git configuration already in Shipit.env" do
+      Shipit.stubs(:env).returns(
+        'GIT_CONFIG_COUNT' => '1', 'GIT_CONFIG_KEY_0' => 'core.quotepath', 'GIT_CONFIG_VALUE_0' => 'off'
+      )
+      Shipit.github(organization: 'shopify').stubs(token_provider: -> {}, token: 'b3aReR')
+
+      command = @commands.fetch_commit(@deploy.until_commit)
+
+      assert_equal '2', command.env["GIT_CONFIG_COUNT"]
+      assert_equal 'core.quotepath', command.env["GIT_CONFIG_KEY_0"]
+      assert_equal 'http.https://github.com/.extraHeader', command.env["GIT_CONFIG_KEY_1"]
+      assert_equal 'Authorization: Bearer b3aReR', command.env["GIT_CONFIG_VALUE_1"]
+    end
+
     test "#fetch calls git fetch if repository cache already exist" do
       @stack.git_path.stubs(:exist?).returns(true)
       @stack.git_path.stubs(:empty?).returns(false)

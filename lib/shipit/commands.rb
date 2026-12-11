@@ -45,8 +45,20 @@ module Shipit
           env['GIT_ASKPASS'] = Shipit::Engine.root.join('lib', 'snippets', 'git-askpass').realpath.to_s
         end
 
-        env
+        github.token_provider ? with_git_bearer_header(env) : env
       end
+    end
+
+    # A host with a token provider takes its token as a bearer token, which git cannot send
+    # from GIT_ASKPASS. The header is added to git's configuration through the environment,
+    # for URLs on that host only, after any entries already there.
+    def with_git_bearer_header(env)
+      index = env['GIT_CONFIG_COUNT'].to_i
+      env.merge(
+        'GIT_CONFIG_COUNT' => (index + 1).to_s,
+        "GIT_CONFIG_KEY_#{index}" => "http.#{github.url}/.extraHeader",
+        "GIT_CONFIG_VALUE_#{index}" => "Authorization: Bearer #{github.token}"
+      )
     end
 
     def github
