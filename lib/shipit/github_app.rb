@@ -35,6 +35,10 @@ module Shipit
     AuthenticationFailed = Class.new(StandardError)
     API_STATUS_ID = 'brv1bkgrwx7q'
 
+    # Features that depend on an API a GitHub-compatible host may not offer. An app turns
+    # them off with `unsupported_features` in its config.
+    OPTIONAL_FEATURES = %w[deployments last_deployed_ref merge_requests].freeze
+
     GITHUB_EXPECTED_TOKEN_LIFETIME = 60.minutes
     GITHUB_TOKEN_RAILS_CACHE_LIFETIME = 50.minutes
     GITHUB_TOKEN_REFRESH_WINDOW = GITHUB_EXPECTED_TOKEN_LIFETIME - GITHUB_TOKEN_RAILS_CACHE_LIFETIME - 2.minutes
@@ -49,11 +53,21 @@ module Shipit
       @domain = @config[:domain] || DOMAIN
       @webhook_secret = @config[:webhook_secret].presence
       @bot_login = @config[:bot_login]
+      @unsupported_features = Array.wrap(@config[:unsupported_features]).map(&:to_s)
+      unknown_features = @unsupported_features - OPTIONAL_FEATURES
+      raise ArgumentError, "Unknown unsupported_features: #{unknown_features.join(', ')}" if unknown_features.any?
 
       oauth = (@config[:oauth] || {}).with_indifferent_access
       @oauth_id = oauth[:id]
       @oauth_secret = oauth[:secret]
       @oauth_teams = Array.wrap(oauth[:teams])
+    end
+
+    def supports?(feature)
+      feature = feature.to_s
+      raise ArgumentError, "Unknown feature: #{feature}" unless OPTIONAL_FEATURES.include?(feature)
+
+      !@unsupported_features.include?(feature)
     end
 
     def login

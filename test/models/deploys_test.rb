@@ -1100,6 +1100,29 @@ module Shipit
       assert_equal 'success', @rollback_task.status
     end
 
+    test "a deploy creates no CommitDeployments when the app does not support deployments" do
+      unsupport(:deployments)
+      stack = shipit_stacks(:shipit)
+
+      assert_no_difference -> { CommitDeployment.count } do
+        assert_no_enqueued_jobs(only: CreateOnGithubJob) do
+          deploy = stack.trigger_deploy(shipit_commits(:fifth), AnonymousUser.new, force: true)
+          deploy.run!
+          deploy.report_complete!
+        end
+      end
+    end
+
+    test "a successful deploy does not update the last-deployed ref when the app does not support it" do
+      Shipit.stubs(:update_latest_deployed_ref).returns(true)
+      unsupport(:last_deployed_ref)
+
+      @deploy = shipit_deploys(:shipit_running)
+      assert_no_enqueued_jobs(only: UpdateGithubLastDeployedRefJob) do
+        @deploy.complete!
+      end
+    end
+
     test "succeeding a deploy creates CommitDeploymentStatuses" do
       @deploy = shipit_deploys(:shipit_running)
       refute_empty @deploy.commit_deployments
@@ -1130,6 +1153,11 @@ module Shipit
     end
 
     private
+
+    def unsupport(feature)
+      GitHubApp.any_instance.stubs(:supports?).returns(true)
+      GitHubApp.any_instance.stubs(:supports?).with(feature).returns(false)
+    end
 
     def expect_event(deploy)
       Pubsubstub.expects(:publish).at_least_once

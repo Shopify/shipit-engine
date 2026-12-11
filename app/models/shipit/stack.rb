@@ -377,6 +377,10 @@ module Shipit
       !locked? && !active_task? && !awaiting_provision? && deployment_checks_passed?
     end
 
+    def merge_queue_enabled?
+      super && github_app.supports?(:merge_requests)
+    end
+
     def allows_merges?
       merge_queue_enabled? && !locked? && merge_status == 'success'
     end
@@ -554,6 +558,7 @@ module Shipit
 
     def update_latest_deployed_ref
       return unless Shipit.update_latest_deployed_ref
+      return unless github_app.supports?(:last_deployed_ref)
 
       UpdateGithubLastDeployedRefJob.perform_later(self)
     end

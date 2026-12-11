@@ -8,6 +8,8 @@ module Shipit
     queue_as :default
 
     def perform(stack)
+      return false unless stack.github_app.supports?(:merge_requests)
+
       merge_requests = stack.merge_requests.to_be_merged.to_a
       merge_requests.each do |merge_request|
         merge_request.refresh!

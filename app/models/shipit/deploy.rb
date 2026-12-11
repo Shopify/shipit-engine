@@ -256,6 +256,8 @@ module Shipit
     private
 
     def create_commit_deployments
+      return unless stack.github_app.supports?(:deployments)
+
       # Create one deployment for the head of the batch
       commit_deployments.create!(sha: until_commit.sha)
 

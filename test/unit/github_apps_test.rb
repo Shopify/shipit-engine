@@ -47,6 +47,24 @@ module Shipit
       end
     end
 
+    test "#supports? is true for every optional feature by default" do
+      GitHubApp::OPTIONAL_FEATURES.each do |feature|
+        assert @github.supports?(feature), "expected #{feature} to be supported"
+      end
+    end
+
+    test "#supports? is false for a feature listed in unsupported_features" do
+      github = GitHubApp.new(@organization, 'unsupported_features' => %w[deployments])
+
+      refute github.supports?(:deployments)
+      assert github.supports?(:merge_requests)
+    end
+
+    test "an unknown feature raises, in the config and when asked" do
+      assert_raises(ArgumentError) { GitHubApp.new(@organization, 'unsupported_features' => %w[deploymnets]) }
+      assert_raises(ArgumentError) { @github.supports?(:deploymnets) }
+    end
+
     test "#api_status" do
       stub_request(:get, "https://www.githubstatus.com/api/v2/components.json").to_return(
         status: 200,

@@ -85,6 +85,16 @@ module Shipit
       assert_predicate @merged_pr.reload, :canceled?
     end
 
+    test "#perform does nothing when the app does not support merge requests" do
+      GitHubApp.any_instance.stubs(:supports?).with(:merge_requests).returns(false)
+      MergeRequest.any_instance.expects(:refresh!).never
+
+      assert_equal false, @job.perform(@stack)
+      assert_predicate @pending_pr.reload, :pending?
+      refute_predicate @stack, :merge_queue_enabled?
+      refute_predicate @stack, :allows_merges?
+    end
+
     test "#perform does not reject pull requests with pending statuses" do
       @pending_pr.cancel!
       MergeRequest.any_instance.stubs(:refresh!)
