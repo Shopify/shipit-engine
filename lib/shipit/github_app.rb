@@ -61,7 +61,11 @@ module Shipit
     end
 
     def api
-      client = (Thread.current[:github_client] ||= new_client(access_token: token))
+      # One client per domain: a client's endpoint is fixed when it is built, so a client
+      # shared between apps on different domains would send requests to the wrong host.
+      # Apps on the same domain share a client, and the token is set on each call.
+      clients = (Thread.current[:github_clients] ||= {})
+      client = (clients[domain] ||= new_client(access_token: token))
       client.access_token = token if client.access_token != token
       client
     end
@@ -91,11 +95,10 @@ module Shipit
     end
 
     def fetch_new_token
-      cache_key = @organization.nil? ? '' : "#{@organization.downcase}:"
       # Rails can add 5 minutes to the cache entry expiration time when any TTL is provided,
       # so our TTL setting can be lower, and TTL + expires_in should be lower than the GitHub token expiration.
       Rails.cache.fetch(
-        "github:integration:#{cache_key}access-token",
+        token_cache_key,
         expires_in: GITHUB_TOKEN_RAILS_CACHE_LIFETIME,
         race_condition_ttl: 4.minutes
       ) do
@@ -164,6 +167,15 @@ module Shipit
     private
 
     attr_reader :webhook_secret, :oauth_id, :oauth_secret
+
+    # The key for github.com is unchanged so that existing cache entries stay valid.
+    # Any other domain is part of the key, so the same organization name on two
+    # domains never shares a token.
+    def token_cache_key
+      domain_key = enterprise? ? "#{domain}:" : ''
+      organization_key = @organization.nil? ? '' : "#{@organization.downcase}:"
+      "github:integration:#{domain_key}#{organization_key}access-token"
+    end
 
     def faraday_stack
       @faraday_stack ||= Faraday::RackBuilder.new do |builder|

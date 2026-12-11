@@ -198,6 +198,35 @@ module Shipit
       end
     end
 
+    test "#api uses one client per domain when apps alternate on a thread" do
+      Thread.current[:github_clients] = nil
+
+      2.times do
+        assert_equal 'https://api.github.com/', @github.api.api_endpoint
+        assert_equal 'https://github.example.com/api/v3/', @enterprise.api.api_endpoint
+      end
+      assert_same @github.api, @github.api
+      assert_not_same @github.api, @enterprise.api
+    ensure
+      Thread.current[:github_clients] = nil
+    end
+
+    test "#api shares one client between organizations on the same domain" do
+      Thread.current[:github_clients] = nil
+
+      assert_same @github.api, app("OrgTwo").api
+    ensure
+      Thread.current[:github_clients] = nil
+    end
+
+    test "the token cache key is unchanged for github.com and includes any other domain" do
+      assert_equal @token_cache_key, @github.send(:token_cache_key)
+      assert_equal(
+        "github:integration:github.example.com:#{@organization.downcase}:access-token",
+        @enterprise.send(:token_cache_key)
+      )
+    end
+
     private
 
     def app(organization, extra_config = {})
