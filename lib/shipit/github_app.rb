@@ -39,6 +39,25 @@ module Shipit
     GITHUB_TOKEN_RAILS_CACHE_LIFETIME = 50.minutes
     GITHUB_TOKEN_REFRESH_WINDOW = GITHUB_EXPECTED_TOKEN_LIFETIME - GITHUB_TOKEN_RAILS_CACHE_LIFETIME - 2.minutes
 
+    class << self
+      # Token providers by domain, for hosts that speak GitHub's REST API but do not issue
+      # GitHub App installation tokens. A provider is called with the app and returns a
+      # Token. Its token is cached like an installation token and sent as a bearer token.
+      #
+      #   Shipit::GitHubApp.register_token_provider('git.example.com') do |app|
+      #     Shipit::GitHubApp::Token.new(fetch_token, expires_at)
+      #   end
+      def register_token_provider(domain, &provider)
+        raise ArgumentError, 'A token provider needs a block' unless provider
+
+        token_providers[domain.to_s.downcase] = provider
+      end
+
+      def token_providers
+        @token_providers ||= {}
+      end
+    end
+
     attr_reader :oauth_teams, :domain, :bot_login
 
     def initialize(organization, config)
@@ -65,8 +84,9 @@ module Shipit
       # shared between apps on different domains would send requests to the wrong host.
       # Apps on the same domain share a client, and the token is set on each call.
       clients = (Thread.current[:github_clients] ||= {})
-      client = (clients[domain] ||= new_client(access_token: token))
-      client.access_token = token if client.access_token != token
+      credential = token_provider ? :bearer_token : :access_token
+      client = (clients[domain] ||= new_client(credential => token))
+      client.public_send("#{credential}=", token) if client.public_send(credential) != token
       client
     end
 
@@ -86,9 +106,15 @@ module Shipit
       SecureCompare.secure_compare(signature, OpenSSL::HMAC.hexdigest(algorithm, webhook_secret, message))
     end
 
+    def token_provider
+      self.class.token_providers[domain.downcase]
+    end
+
     def token
-      return 't0kEn' if Rails.env.test? # TODO: figure out something cleaner
-      return unless private_key && app_id && installation_id
+      unless token_provider
+        return 't0kEn' if Rails.env.test? # TODO: figure out something cleaner
+        return unless private_key && app_id && installation_id
+      end
 
       @token = @token.presence || @mutex.synchronize { @token.presence || fetch_new_token }
       @token.to_s
@@ -102,15 +128,7 @@ module Shipit
         expires_in: GITHUB_TOKEN_RAILS_CACHE_LIFETIME,
         race_condition_ttl: 4.minutes
       ) do
-        response = new_client(bearer_token: authentication_payload).create_app_installation_access_token(
-          installation_id
-        )
-        token = Token.from_github(response)
-        raise AuthenticationFailed if token.blank?
-
-        Rails.logger.info("Created GitHub access token ending #{token.to_s[-5..]}, expires at #{token.expires_at}"\
-          " and will be refreshed at #{token&.refresh_at}")
-        token
+        token_provider ? fetch_token_from_provider : fetch_installation_token
       end
     end
 
@@ -175,6 +193,27 @@ module Shipit
       domain_key = enterprise? ? "#{domain}:" : ''
       organization_key = @organization.nil? ? '' : "#{@organization.downcase}:"
       "github:integration:#{domain_key}#{organization_key}access-token"
+    end
+
+    def fetch_installation_token
+      response = new_client(bearer_token: authentication_payload).create_app_installation_access_token(
+        installation_id
+      )
+      token = Token.from_github(response)
+      raise AuthenticationFailed if token.blank?
+
+      Rails.logger.info("Created GitHub access token ending #{token.to_s[-5..]}, expires at #{token.expires_at}"\
+        " and will be refreshed at #{token&.refresh_at}")
+      token
+    end
+
+    def fetch_token_from_provider
+      token = token_provider.call(self)
+      raise AuthenticationFailed, "The token provider for #{domain} returned no usable token" if token.blank?
+
+      Rails.logger.info("Fetched a token for #{domain} from its token provider, expires at #{token.expires_at}"\
+        " and will be refreshed at #{token.refresh_at}")
+      token
     end
 
     def faraday_stack

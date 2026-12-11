@@ -219,6 +219,57 @@ module Shipit
       Thread.current[:github_clients] = nil
     end
 
+    test "#token comes from the token provider registered for the app's domain, and is cached" do
+      calls = 0
+      GitHubApp.register_token_provider('git.example.com') do |github|
+        calls += 1
+        assert_equal 'git.example.com', github.domain
+        GitHubApp::Token.new("provided-token-#{calls}", 60.minutes.from_now)
+      end
+      github = GitHubApp.new(@organization, domain: 'git.example.com')
+
+      freeze_time do
+        assert_equal 'provided-token-1', github.token
+        travel 5.minutes
+        assert_equal 'provided-token-1', GitHubApp.new(@organization, domain: 'git.example.com').token
+        assert_equal 1, calls
+
+        travel 60.minutes
+        assert_equal 'provided-token-2', github.token
+      end
+    ensure
+      GitHubApp.token_providers.clear
+      Rails.cache.delete("github:integration:git.example.com:#{@organization.downcase}:access-token")
+    end
+
+    test "#api sends a provider's token as a bearer token, and other apps are unchanged" do
+      Thread.current[:github_clients] = nil
+      GitHubApp.register_token_provider('git.example.com') do
+        GitHubApp::Token.new('provided-token', 60.minutes.from_now)
+      end
+      client = GitHubApp.new(@organization, domain: 'git.example.com').api
+
+      assert_equal 'provided-token', client.bearer_token
+      assert_nil client.access_token
+      assert_equal 'https://git.example.com/api/v3/', client.api_endpoint
+      assert_equal 't0kEn', @github.api.access_token
+      assert_nil @github.api.bearer_token
+    ensure
+      GitHubApp.token_providers.clear
+      Thread.current[:github_clients] = nil
+      Rails.cache.delete("github:integration:git.example.com:#{@organization.downcase}:access-token")
+    end
+
+    test "#token raises when the token provider returns nothing" do
+      GitHubApp.register_token_provider('git.example.com') { nil }
+
+      assert_raises(GitHubApp::AuthenticationFailed) do
+        GitHubApp.new(@organization, domain: 'git.example.com').token
+      end
+    ensure
+      GitHubApp.token_providers.clear
+    end
+
     test "the token cache key is unchanged for github.com and includes any other domain" do
       assert_equal @token_cache_key, @github.send(:token_cache_key)
       assert_equal(
